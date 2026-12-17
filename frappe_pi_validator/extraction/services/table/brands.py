@@ -1,46 +1,26 @@
 """
-Tire brands.
+Tire brands: only the brands of the Brand list are output.
 
-KNOWN_BRANDS are matched first, whole-word and case-insensitive
-(Achilles, ACHILLES), and shown as written in the list. In Frappe the
-list is replaced by the site's Brand records (set_known_brands).
-Brands not listed are still found by the resolver's single-word rule
-(an upper-case word in its own column), so new suppliers keep working.
+The list is set by the caller (set_known_brands), in Frappe the site's
+Brand records; there is no built-in list. A brand written in a PI that
+is not in the list is left empty.
 
-Brand names that are also ordinary words (General, Radar, Atlas,
-Fortune, Torque ...) are left out on purpose: they would be matched
-inside descriptions by mistake. Add names here as new suppliers appear.
+Records with a suffix match on their base name too:
+
+    GOODRIDE-TH, GOODRIDE-TBR (TH)  <- GOODRIDE
+    LINGLONG-CN, LINGLONG-TH        <- LINGLONG
+    LEAO-TH                         <- LEAO
+
+A base name of one record gives that record (LEAO -> LEAO-TH); of
+several, the base name itself (GOODRIDE), which item matching compares
+with each of them. A full record name in the PI gives that record.
+
+Matching is whole-word and case-insensitive (Goodride, GOOD-RIDE).
 """
 
 from __future__ import annotations
 
 import re
-
-KNOWN_BRANDS = [
-    # Multi-word names first, so they win over their single words.
-    "BF GOODRICH", "DOUBLE COIN", "GT RADIAL", "LING LONG", "ROYAL BLACK",
-    "ACCELERA", "ACHILLES", "AEOLUS", "AMBERSTONE", "ANNAITE", "ANTARES",
-    "APLUS", "APOLLO", "ARIVO", "ARMSTRONG", "AUFINE", "AUSTONE",
-    "AUTOGREEN", "AVON", "BARUM", "BFGOODRICH", "BLACKLION", "BOTO",
-    "BRIDGESTONE", "CEAT", "CHAOYANG", "COMPASAL", "CONTINENTAL", "COOPER",
-    "DAYTON", "DEBICA", "DEESTONE", "DELINTE", "DOUBLECOIN", "DOUBLESTAR",
-    "DUNLOP", "DURATURN", "DYNAMO", "ECOVISION", "EVERGREEN", "FALKEN",
-    "FIREMAX", "FIRESTONE", "FRIEZZA", "FULDA", "GISLAVED", "GITI",
-    "GLEDE", "GOFORM", "GOODRIDE", "GOODTRIP", "GOODYEAR", "GREMAX",
-    "GRENLANDER", "GTRADIAL", "HABILEAD", "HAIDA", "HANKOOK", "HEADWAY",
-    "HIFLY", "HILO", "INVOVIC", "JINYU", "JOYROAD", "KAPSEN", "KELLY",
-    "KENDA", "KINFOREST", "KINGRUN", "KLEBER", "KORMORAN", "KUMHO",
-    "LAKESEA", "LANDSAIL", "LASSA", "LAUFENN", "LEAO", "LINGLONG",
-    "LONGMARCH", "MARSHAL", "MASTERCRAFT", "MATADOR", "MAXTREK", "MAXXIS",
-    "MAZZINI", "MICHELIN", "MILESTAR", "MINERVA", "NANKANG", "NEOLIN",
-    "NEXEN", "NITTO", "NOKIAN", "OVATION", "PETLAS", "PIRELLI", "RIKEN",
-    "ROADKING", "ROADONE", "ROADSTONE", "ROADWING", "ROADX", "ROTALLA",
-    "ROYALBLACK", "SAILUN", "SAMSON", "SAVA", "SEIBERLING", "SEMPERIT",
-    "SENTURY", "SUMITOMO", "SUNFULL", "SUPERIA", "TECHKING", "THREE-A",
-    "TIGAR", "TOYO", "TRACMAX", "TRIANGLE", "UNIROYAL", "VREDESTEIN",
-    "WANLI", "WESTLAKE", "WINDFORCE", "WINRUN", "YOKOHAMA", "ZEETEX",
-    "ZETA",
-]
 
 # Words used in tread / product names; never a brand.
 NOT_BRANDS = {
@@ -51,24 +31,49 @@ NOT_BRANDS = {
     "HAWK", "COMFORT", "PREMIUM", "ULTRA", "SUPER", "SPEED", "GRIP",
     "POWER", "MAX", "PRO", "TOUR", "LIGHT", "HEAVY", "DUTY", "SNOW",
     "RAIN", "WET", "DRY", "TRAIL", "RIB", "LUG", "TRACTION", "UHP",
+    "OTHER", "OTHERS",
 }
 
-# Brand list in use. Replaced by set_known_brands(), e.g. with the
-# Brand records of a Frappe / ERPNext site.
-_active_brands: list[str] = list(KNOWN_BRANDS)
+# Brand list in use (set_known_brands), and the names matched in the
+# text: record names and base names -> brand output.
+_active_brands: list[str] = []
+_aliases: dict[str, str] = {}
 _regex_cache: dict[tuple, re.Pattern] = {}
 
 
+def base_name(name: str) -> str:
+    """GOODRIDE-TBR (TH) -> GOODRIDE, LINGLONG-CN -> LINGLONG, BLACK ARROW -> BLACK ARROW."""
+
+    text = re.sub(r"\s*\([^)]*\)", "", str(name))
+
+    return " ".join(text.split("-")[0].split())
+
+
 def set_known_brands(names) -> None:
-    """
-    Use this brand list instead of KNOWN_BRANDS (as written, e.g. the
-    Brand records of a Frappe site). An empty list keeps KNOWN_BRANDS.
-    """
+    """The brand list (as written, e.g. the Brand records of a Frappe site)."""
 
-    global _active_brands
+    global _active_brands, _aliases
 
-    cleaned = [" ".join(str(name).split()) for name in (names or []) if str(name or "").strip()]
-    _active_brands = cleaned or list(KNOWN_BRANDS)
+    _active_brands = [
+        " ".join(str(name).split())
+        for name in (names or [])
+        if str(name or "").strip() and not is_not_brand(" ".join(str(name).split()))
+    ]
+
+    records_by_base: dict[str, list[str]] = {}
+
+    for name in _active_brands:
+        records_by_base.setdefault(_key(base_name(name)), []).append(name)
+
+    _aliases = {}
+
+    for records in records_by_base.values():
+        base = base_name(records[0])
+        _aliases[_key(base)] = records[0] if len(records) == 1 else base.upper()
+
+    # A full record name gives that record.
+    for name in _active_brands:
+        _aliases[_key(name)] = name
 
 
 def known_brands() -> list[str]:
@@ -93,8 +98,12 @@ def _brand_regex() -> re.Pattern:
     key = tuple(_active_brands)
 
     if key not in _regex_cache:
-        # Longest names first: "Double Coin" wins over "Double".
-        names = sorted(set(_active_brands), key=len, reverse=True)
+        # Longest names first: GOODRIDE-TH wins over GOODRIDE.
+        names = sorted(
+            set(_active_brands) | {base_name(name) for name in _active_brands},
+            key=len,
+            reverse=True,
+        )
         _regex_cache.clear()
         _regex_cache[key] = re.compile(
             r"(?<![A-Z0-9-])("
@@ -118,27 +127,24 @@ def find_known_brand(text: str) -> tuple[str, int, int] | None:
         return None
 
     found = _key(match.group(1))
-    canonical = next(
-        (name for name in _active_brands if _key(name) == found),
-        " ".join(match.group(1).upper().split()),
-    )
+    canonical = _aliases.get(found, " ".join(match.group(1).upper().split()))
 
     return canonical, match.start(1), match.end(1)
 
 
 def canonical_brand(value):
-    """Known brand as written in the brand list (Achilles, ACHILLES -> list form)."""
+    """
+    The brand of a value as output: the Brand list form of the brand
+    it names (Goodride -> GOODRIDE, Leao -> LEAO-TH), or None when it
+    names no brand of the list (HANKOOK not in the list, ORDER, FLAP).
+    """
 
     if value in (None, ""):
-        return value
+        return None
 
-    text = " ".join(str(value).split())
-    found = find_known_brand(text)
+    found = find_known_brand(" ".join(str(value).split()))
 
-    if found and found[1] == 0 and found[2] == len(text):
-        return found[0]
-
-    return value
+    return found[0] if found else None
 
 
 def is_not_brand(word: str) -> bool:

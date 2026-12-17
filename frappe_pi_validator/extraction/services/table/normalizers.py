@@ -182,6 +182,9 @@ def format_size(value: str | None) -> str | None:
     2. Remove the dot of .00 / .50 / .25:
            7.50R16 -> 750R16    12.00R20 -> 1200R20    8.25R16 -> 825R16
        (315/80R22.5, 9.5R17.5, 18.4-38 keep their dot)
+
+       Sizes with an X keep the dot:
+           31X10.50R15 -> 31X10.50R15    27X8.50-14 -> 27X8.50-14
     """
 
     if not value:
@@ -193,6 +196,8 @@ def format_size(value: str | None) -> str | None:
         text = text.replace(marker, "")
 
     text = re.sub(r"\s+", "", text)
-    text = re.sub(r"\.(?=00|50|25)", "", text)
+
+    if "X" not in text:
+        text = re.sub(r"\.(?=00|50|25)", "", text)
 
     return text or None

@@ -101,6 +101,45 @@ class PDFProcessor:
 
         return raw_tables
 
+    @staticmethod
+    def _drop_sizeless_rows(pages: list[Page]) -> None:
+        """
+        When the document lists tire sizes, a row without a size is a
+        total or a note, also on a page without any size - e.g. the
+        last page of a SAP invoice holding only:
+
+            ADDITIONAL CHARGES : 0.00 ... TOTAL 4,714 EA USD 219,084.80
+
+        (Within one table this is done by keep_product_rows.)
+        """
+
+        def size_index(table):
+            return table.headers.index("size") if "size" in table.headers else None
+
+        def has_size(table, row):
+            index = size_index(table)
+            return index is not None and index < len(row) and row[index] not in (None, "")
+
+        tables = [
+            table
+            for page in pages
+            for table in page.tables
+            if table.extraction_method != "raw"
+        ]
+
+        if not any(has_size(table, row) for table in tables for row in table.rows):
+            return
+
+        for table in tables:
+            table.rows = [row for row in table.rows if has_size(table, row)]
+
+        for page in pages:
+            page.tables = [
+                table
+                for table in page.tables
+                if table.extraction_method == "raw" or table.rows
+            ]
+
     # ------------------------------------------------------------------
     # Main processing
     # ------------------------------------------------------------------
@@ -416,6 +455,8 @@ class PDFProcessor:
                     for table in page.tables
                     if table.extraction_method != "raw"
                 ]
+
+        self._drop_sizeless_rows(pages)
 
         return DocumentResult(
             document_id=document_id,
