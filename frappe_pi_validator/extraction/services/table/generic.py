@@ -1001,7 +1001,30 @@ class GenericTableExtractor:
             else:
                 lines.append([word])
 
-        return [sorted(line, key=lambda w: w["x0"]) for line in lines]
+        return [GenericTableExtractor._join_touching(sorted(line, key=lambda w: w["x0"])) for line in lines]
+
+    @staticmethod
+    def _join_touching(line: list[dict], gap: float = 1.0) -> list[dict]:
+        """
+        Join words with no space between them. Some PDFs store a number
+        as two pieces ("3" and ",160.00" for 3,160.00), which would
+        otherwise be read as two values.
+        """
+
+        joined: list[dict] = []
+
+        for word in line:
+
+            if joined and 0 <= word["x0"] - joined[-1]["x1"] <= gap:
+                joined[-1] = {
+                    **joined[-1],
+                    "text": joined[-1]["text"] + word["text"],
+                    "x1": max(joined[-1]["x1"], word["x1"]),
+                }
+            else:
+                joined.append(dict(word))
+
+        return joined
 
     @staticmethod
     def _cells(line: list[dict], gap: float = 7.0) -> list[dict]:
